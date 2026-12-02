@@ -4,6 +4,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import LoginScreen from './login';
 import AppDashboard from './App';
 import { getAuthToken } from './services/auth-storage';
+import InstallPromptBanner from './interfaces/install-prompt-banner';
 
 export default function App() {
   const [showLogin, setShowLogin] = useState(false);
@@ -33,15 +34,29 @@ export default function App() {
   }, [spinValue]);
 
   if (loading) {
-    return null;
+    return (
+      <View style={styles.appContainer}>
+        <InstallPromptBanner />
+      </View>
+    );
   }
 
   if (isAuthenticated) {
-    return <AppDashboard />;
+    return (
+      <View style={styles.appContainer}>
+        <InstallPromptBanner />
+        <AppDashboard />
+      </View>
+    );
   }
 
   if (showLogin) {
-    return <LoginScreen onLoginSuccess={() => setIsAuthenticated(true)} />;
+    return (
+      <View style={styles.appContainer}>
+        <InstallPromptBanner />
+        <LoginScreen onLoginSuccess={() => setIsAuthenticated(true)} />
+      </View>
+    );
   }
 
   const rotate = spinValue.interpolate({
@@ -50,25 +65,29 @@ export default function App() {
   });
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Bem vindo ao Gym Files!</Text>
+    <View style={styles.appContainer}>
+      <InstallPromptBanner />
+      <View style={styles.container}>
+        <Text style={styles.title}>Bem vindo ao Gym Files!</Text>
 
-      <Pressable
-        style={styles.button}
-        onPress={() => setShowLogin(true)}
-        accessibilityRole="button"
-      >
-        <Animated.View style={{ transform: [{ rotate }] }}>
-          <MaterialIcons name="fitness-center" size={48} color="#fff" />
-        </Animated.View>
-      </Pressable>
+        <Pressable
+          style={styles.button}
+          onPress={() => setShowLogin(true)}
+          accessibilityRole="button"
+        >
+          <Animated.View style={{ transform: [{ rotate }] }}>
+            <MaterialIcons name="fitness-center" size={48} color="#fff" />
+          </Animated.View>
+        </Pressable>
 
-      <Text style={styles.helperText}>Clique para prosseguir</Text>
+        <Text style={styles.helperText}>Clique para prosseguir</Text>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  appContainer: { flex: 1 },
   container: {
     flex: 1,
     justifyContent: 'center',
@@ -102,4 +121,3 @@ const styles = StyleSheet.create({
     color: '#6b7280',
   },
 });
-

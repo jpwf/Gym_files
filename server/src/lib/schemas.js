@@ -62,7 +62,6 @@ const updateUserSchema = z.object({
 // Cardio suggestion
 const cardioSuggestionSchema = z.object({
   meta_semanal: z.number().positive(),
-  atualizar: z.boolean().optional(),
 });
 
 // Meta cardio (trainer)

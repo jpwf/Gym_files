@@ -8,6 +8,19 @@ const generationsInFlight = new Map();
 
 class InvalidSuggestionError extends Error {}
 
+function isMissingSuggestionCacheTable(error) {
+  const code = error?.code || error?.error?.code || error?.error?.error?.code;
+  const message = [
+    error?.message,
+    error?.error?.message,
+    error?.error?.error?.message,
+  ].filter(Boolean).join(' ');
+
+  return code === '42P01' ||
+    code === 'PGRST205' ||
+    /ai_cache_sugestoes_app.*(?:does not exist|not found)|(?:could not find|unknown).*ai_cache_sugestoes_app/i.test(message);
+}
+
 function getGroqClient() {
   if (!process.env.GROQ_API_KEY) {
     throw new Error('GROQ_API_KEY não configurada.');
@@ -127,9 +140,23 @@ function validateSuggestion(suggestion, allowedDays, missingMinutes) {
     throw new InvalidSuggestionError('A soma sugerida não corresponde aos minutos faltantes.');
   }
 
+  const dayCount = Math.min(allowedDays.length, Math.max(1, Math.floor(missingMinutes)));
+  const baseMinutes = Math.floor(missingMinutes / dayCount);
+  let extraMinutes = missingMinutes - baseMinutes * dayCount;
+  const selectedDays = Array.from({ length: dayCount }, (_, index) => {
+    const dayIndex = dayCount === 1
+      ? 0
+      : Math.round(index * (allowedDays.length - 1) / (dayCount - 1));
+    return allowedDays[dayIndex];
+  });
+
   return {
     mensagem_motivacional: suggestion.mensagem_motivacional.trim(),
-    sugestoes_diarias: dailySuggestions,
+    sugestoes_diarias: selectedDays.map((day) => ({
+      dia: day.isToday ? 'HOJE' : day.label,
+      minutos_sugeridos: baseMinutes + (extraMinutes-- > 0 ? 1 : 0),
+      motivo: 'Divida a meta em partes equilibradas ao longo dos dias disponíveis.',
+    })),
   };
 }
 
@@ -138,6 +165,7 @@ function buildContextKey(summary, metaSemanal, today, allowedDays) {
     summary,
     metaSemanal,
     today,
+    distributionVersion: 2,
     allowedDays: allowedDays.map((day) => day.key),
   });
   return createHash('sha256').update(context).digest('hex');
@@ -148,6 +176,11 @@ async function removeCardioSuggestionCache(userId) {
     .from('ai_cache_sugestoes_app')
     .delete()
     .eq('app_user_id', String(userId));
+
+  if (isMissingSuggestionCacheTable(error)) {
+    console.warn('Tabela opcional de cache de sugestões não encontrada; remoção do cache ignorada.');
+    return;
+  }
 
   if (error) {
     throw new Error(`Erro ao remover cache do usuário: ${error.message}`);
@@ -218,28 +251,28 @@ const obterSugestaoCardio = async (req, res) => {
     const allowedDayLabels = allowedDays.map((day) => day.isToday ? 'HOJE' : day.label);
     const contextKey = buildContextKey(summary, metaSemanal, today, allowedDays);
 
-    if (req.body?.atualizar !== true) {
-      const { data: cache, error: cacheReadError } = await supabase
-        .from('ai_cache_sugestoes_app')
-        .select('sugestao_json')
-        .eq('app_user_id', user_id)
-        .maybeSingle();
+    const { data: cache, error: cacheReadError } = await supabase
+      .from('ai_cache_sugestoes_app')
+      .select('sugestao_json')
+      .eq('app_user_id', user_id)
+      .maybeSingle();
 
-      if (cacheReadError) {
-        throw new Error(`Erro ao consultar cache da sugestão: ${cacheReadError.message}`);
-      }
+    if (cacheReadError && isMissingSuggestionCacheTable(cacheReadError)) {
+      console.warn('Tabela opcional de cache de sugestões não encontrada; geração seguirá sem cache persistente.');
+    } else if (cacheReadError) {
+      throw new Error(`Erro ao consultar cache da sugestão: ${cacheReadError.message}`);
+    }
 
-      if (cache?.sugestao_json?._context_key === contextKey) {
-        try {
-          const cachedSuggestion = validateSuggestion(
-            cache.sugestao_json,
-            allowedDays,
-            missingMinutes
-          );
-          return res.json({ origem: 'cache', dados: cachedSuggestion });
-        } catch {
-          console.warn('Cache de sugestão inválido; será gerada uma nova resposta.');
-        }
+    if (cache?.sugestao_json?._context_key === contextKey) {
+      try {
+        const cachedSuggestion = validateSuggestion(
+          cache.sugestao_json,
+          allowedDays,
+          missingMinutes
+        );
+        return res.json({ origem: 'cache', dados: cachedSuggestion });
+      } catch {
+        console.warn('Cache de sugestão inválido; será gerada uma nova resposta.');
       }
     }
 
@@ -251,9 +284,9 @@ const obterSugestaoCardio = async (req, res) => {
         const groq = getGroqClient();
         const systemPrompt =
           'Use os dados fornecidos, que resumem as últimas 3 semanas de cardio do atleta. ' +
-          'Planeje os minutos faltantes da meta semanal usando o menor número razoável de dias, ' +
-          'respeitando o volume e os dias habituais do histórico. Não exceda o maior volume diário ' +
-          'observado no histórico, salvo se isso tornar a meta impossível. Nunca inclua dia com 0 minutos. ' +
+          'Distribua os minutos faltantes de forma equilibrada por todos os dias permitidos, ' +
+          'evitando concentrar muitos minutos em poucos dias. Use o histórico como referência, ' +
+          'mas priorize uma divisão uniforme. Nunca inclua dia com 0 minutos. ' +
           'Use somente dias permitidos, na ordem informada, e distribua exatamente os minutos faltantes. ' +
           'Retorne somente JSON com mensagem_motivacional (até 15 palavras) e ' +
           'sugestoes_diarias (itens com dia, minutos_sugeridos numéricos e motivo curto).';
@@ -264,34 +297,48 @@ const obterSugestaoCardio = async (req, res) => {
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ];
+        const requestCompletion = (model, maxTokens) => groq.chat.completions.create({
+            messages,
+            model,
+            response_format: { type: 'json_object' },
+            temperature: 0.2,
+            max_tokens: maxTokens,
+          });
         let completion;
 
         try {
-          completion = await groq.chat.completions.create({
-            messages,
-            model: PRIMARY_MODEL,
-            response_format: { type: 'json_object' },
-            temperature: 0.2,
-            max_tokens: 500,
-          });
+          completion = await requestCompletion(PRIMARY_MODEL, 2048);
         } catch (primaryError) {
           const status = Number(primaryError?.status);
-          if (status !== 429 && (!Number.isFinite(status) || status < 500)) {
-            throw primaryError;
-          }
+          const failedGeneration = primaryError?.error?.error?.failed_generation || '';
+          const exhaustedCompletionTokens =
+            status === 400 &&
+            primaryError?.error?.error?.code === 'json_validate_failed' &&
+            /max completion tokens reached/i.test(failedGeneration);
 
-          console.warn(
-            `Falha no modelo primário (${PRIMARY_MODEL}); tentando fallback (${FALLBACK_MODEL}):`,
-            primaryError?.status,
-            primaryError?.message
-          );
-          completion = await groq.chat.completions.create({
-            messages,
-            model: FALLBACK_MODEL,
-            response_format: { type: 'json_object' },
-            temperature: 0.2,
-            max_tokens: 500,
-          });
+          if (exhaustedCompletionTokens) {
+            console.warn(`Resposta JSON incompleta no modelo ${PRIMARY_MODEL}; repetindo com limite maior.`);
+            try {
+              completion = await requestCompletion(PRIMARY_MODEL, 4096);
+            } catch (retryError) {
+              const retryStatus = Number(retryError?.status);
+              if (retryStatus !== 429 && (!Number.isFinite(retryStatus) || retryStatus < 500)) {
+                throw retryError;
+              }
+              console.warn(`Falha na nova tentativa; usando modelo fallback ${FALLBACK_MODEL}.`);
+              completion = await requestCompletion(FALLBACK_MODEL, 4096);
+            }
+          } else {
+            if (status !== 429 && (!Number.isFinite(status) || status < 500)) {
+              throw primaryError;
+            }
+            console.warn(
+              `Falha no modelo primário (${PRIMARY_MODEL}); tentando fallback (${FALLBACK_MODEL}):`,
+              primaryError?.status,
+              primaryError?.message
+            );
+            completion = await requestCompletion(FALLBACK_MODEL, 2048);
+          }
         }
 
         const suggestionText = completion.choices[0]?.message?.content;
@@ -323,7 +370,9 @@ const obterSugestaoCardio = async (req, res) => {
             data_atualizacao: new Date().toISOString(),
           }, { onConflict: 'app_user_id' });
 
-        if (cacheError) {
+        if (isMissingSuggestionCacheTable(cacheError)) {
+          console.warn('Tabela opcional de cache de sugestões não encontrada; resposta não será armazenada.');
+        } else if (cacheError) {
           throw new Error(`Erro ao salvar cache da sugestão: ${cacheError.message}`);
         }
 
@@ -358,4 +407,5 @@ module.exports = {
   getAllowedCardioDays,
   validateSuggestion,
   buildContextKey,
+  isMissingSuggestionCacheTable,
 };

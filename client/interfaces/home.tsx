@@ -224,16 +224,18 @@ export default function HomeScreen() {
               </View>
             </View>
 
-            <View style={styles.rankingCard}>
-              <View style={styles.rankingHeader}>
-                <Ionicons name="trophy" size={28} color="#eab308" />
-                <View style={{ marginLeft: 12 }}>
-                  <Text style={styles.rankingTitle}>Sua Posição no Ranking</Text>
-                  <Text style={styles.rankingSub}>Você está na semana atual!</Text>
+            {dashboardData?.posicaoRanking != null && (
+              <View style={styles.rankingCard}>
+                <View style={styles.rankingHeader}>
+                  <Ionicons name="trophy" size={28} color="#eab308" />
+                  <View style={{ marginLeft: 12 }}>
+                    <Text style={styles.rankingTitle}>Sua Posição no Ranking</Text>
+                    <Text style={styles.rankingSub}>Você está na semana atual!</Text>
+                  </View>
                 </View>
+                <Text style={styles.rankBadge}>#{dashboardData?.posicaoRanking ?? 0}º Lugar</Text>
               </View>
-              <Text style={styles.rankBadge}>#{dashboardData?.posicaoRanking ?? 0}º Lugar</Text>
-            </View>
+            )}
 
             <View style={styles.suggestionPanel}>
               <View style={styles.suggestionHeader}>
