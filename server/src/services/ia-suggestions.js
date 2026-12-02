@@ -61,6 +61,7 @@ const CARDIO_WEEKDAYS = [
   { key: 'sunday', label: 'Domingo' },
 ];
 const CARDIO_TIME_ZONE = 'America/Sao_Paulo';
+const CARDIO_MOTIVATIONAL_MESSAGE = 'Mantenha a constância e avance no seu ritmo.';
 
 function getAllowedCardioDays(skipToday = false, now = new Date()) {
   const todayKey = new Intl.DateTimeFormat('en-US', {
@@ -288,8 +289,10 @@ const obterSugestaoCardio = async (req, res) => {
           'evitando concentrar muitos minutos em poucos dias. Use o histórico como referência, ' +
           'mas priorize uma divisão uniforme. Nunca inclua dia com 0 minutos. ' +
           'Use somente dias permitidos, na ordem informada, e distribua exatamente os minutos faltantes. ' +
-          'Retorne somente JSON com mensagem_motivacional (até 15 palavras) e ' +
-          'sugestoes_diarias (itens com dia, minutos_sugeridos numéricos e motivo curto).';
+          'Retorne somente um objeto JSON válido, sem markdown, comentários ou texto adicional, com o formato ' +
+          '{"mensagem_motivacional":"frase genérica de incentivo, sem dias ou minutos","sugestoes_diarias":' +
+          '[{"dia":"um dos dias permitidos","minutos_sugeridos":30,"motivo":"motivo curto"}]}. ' +
+          'minutos_sugeridos deve ser numérico; não inclua campos adicionais.';
         const userPrompt =
           `Hoje é ${todayWeekday}. Dias permitidos: ${allowedDayLabels.join(', ')}. ` +
           `Minutos faltantes: ${missingMinutes}. Dados resumidos: ${JSON.stringify(summary)}`;

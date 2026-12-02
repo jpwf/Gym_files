@@ -1,9 +1,10 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState } from 'react';
 import { FontAwesome } from '@expo/vector-icons';
 import { makeRedirectUri, ResponseType, useAuthRequest } from 'expo-auth-session';
 import * as Crypto from 'expo-crypto';
 import * as WebBrowser from 'expo-web-browser';
 import * as SecureStore from 'expo-secure-store';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -20,6 +21,32 @@ WebBrowser.maybeCompleteAuthSession();
 
 const NONCE_KEY = 'google_oauth_nonce';
 
+async function saveNonce(nonce: string) {
+  if (Platform.OS === 'web') {
+    await AsyncStorage.setItem(NONCE_KEY, nonce);
+    return;
+  }
+
+  await SecureStore.setItemAsync(NONCE_KEY, nonce);
+}
+
+async function getNonce() {
+  if (Platform.OS === 'web') {
+    return AsyncStorage.getItem(NONCE_KEY);
+  }
+
+  return SecureStore.getItemAsync(NONCE_KEY);
+}
+
+async function clearNonce() {
+  if (Platform.OS === 'web') {
+    await AsyncStorage.removeItem(NONCE_KEY);
+    return;
+  }
+
+  await SecureStore.deleteItemAsync(NONCE_KEY);
+}
+
 type LoginScreenProps = {
   navigation?: any;
   onLoginSuccess?: () => void;
@@ -30,27 +57,22 @@ export default function LoginScreen({ navigation, onLoginSuccess }: LoginScreenP
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [nonce, setNonce] = useState(() => Crypto.randomUUID());
   const googleClientId = Platform.select({
-    ios: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID,
-    android: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID,
+    ios: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
+    android: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
     default: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
   });
-
-  // Gera nonce fresco a cada tentativa de login
-  const generateNonce = useCallback(async () => {
-    const nonce = Crypto.randomUUID();
-    await SecureStore.setItemAsync(NONCE_KEY, nonce);
-    return nonce;
-  }, []);
+  const redirectUri = makeRedirectUri({ scheme: 'gymfiles' });
 
   const [googleRequest, , promptGoogleLogin] = useAuthRequest(
     {
       clientId: googleClientId || '',
-      redirectUri: makeRedirectUri({ scheme: 'gymfiles', path: 'oauth2redirect' }),
+      redirectUri,
       responseType: ResponseType.IdToken,
       scopes: ['openid', 'profile', 'email'],
-      usePKCE: true,
-      extraParams: { prompt: 'select_account' }, // nonce será adicionado dinamicamente
+      usePKCE: false,
+      extraParams: { prompt: 'select_account', nonce },
     },
     { authorizationEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth' }
   );
@@ -131,11 +153,8 @@ export default function LoginScreen({ navigation, onLoginSuccess }: LoginScreenP
     setLoading(true);
 
     try {
-      // Gera nonce fresco para esta tentativa
-      const nonce = await generateNonce();
-
-      // Passa nonce via extraParams no prompt (forma correta com expo-auth-session)
-      const result = await promptGoogleLogin({ extraParams: { prompt: 'select_account', nonce } });
+      await saveNonce(nonce);
+      const result = await promptGoogleLogin();
       if (result.type !== 'success') {
         return;
       }
@@ -146,7 +165,7 @@ export default function LoginScreen({ navigation, onLoginSuccess }: LoginScreenP
       }
 
       // Recupera o nonce salvo para validação no servidor
-      const savedNonce = await SecureStore.getItemAsync(NONCE_KEY);
+      const savedNonce = await getNonce();
       if (!savedNonce) {
         throw new Error('Nonce de autenticação perdido. Tente novamente.');
       }
@@ -159,12 +178,12 @@ export default function LoginScreen({ navigation, onLoginSuccess }: LoginScreenP
       }
 
       // Limpa o nonce após uso bem-sucedido
-      await SecureStore.deleteItemAsync(NONCE_KEY);
+      await clearNonce();
 
       await completeLogin(appToken);
     } catch (error: any) {
       // Limpa nonce em caso de erro
-      await SecureStore.deleteItemAsync(NONCE_KEY).catch(() => {});
+      await clearNonce().catch(() => {});
 
       const message =
         error?.response?.data?.message ||
@@ -174,6 +193,7 @@ export default function LoginScreen({ navigation, onLoginSuccess }: LoginScreenP
 
       setLoginError(message);
     } finally {
+      setNonce(Crypto.randomUUID());
       setLoading(false);
     }
   }
