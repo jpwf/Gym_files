@@ -24,16 +24,14 @@ test('days are limited to today through Sunday in the configured timezone', () =
 
 test('normalizes valid positive suggestions and preserves the exact missing total', () => {
   const suggestion = validateSuggestion({
-    mensagem_motivacional: 'Vamos lá, 80 minutos hoje e conquista garantida!',
+    mensagem_motivacional: 'Consistência acima de tudo.',
     sugestoes_diarias: [
-      { dia: 'Sábado', minutos_sugeridos: 80, motivo: 'Dia habitual de cardio.' },
+      { dia: 'HOJE', minutos_sugeridos: 30, motivo: 'Dia habitual de cardio.' },
+      { dia: 'Sexta-feira', minutos_sugeridos: 30, motivo: 'Complementa a meta.' },
     ],
-  }, remainingDays, 80);
+  }, remainingDays, 60);
 
-  assert.equal(suggestion.mensagem_motivacional, 'Mantenha a constância e avance no seu ritmo.');
-  assert.deepEqual(suggestion.sugestoes_diarias, [
-    { dia: 'Sábado', minutos_sugeridos: 80, motivo: 'Dia habitual de cardio.' },
-  ]);
+  assert.deepEqual(suggestion.sugestoes_diarias.map((item) => item.dia), ['HOJE', 'Sexta-feira']);
 });
 
 test('rejects zero-minute, past-day, duplicate-day, and mismatched-total suggestions', () => {

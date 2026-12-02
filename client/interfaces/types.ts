@@ -5,7 +5,7 @@ export interface DashboardData {
   minutosFaltantesCardio?: number;
   metaCardioMinutos?: number;
   pontosCardio?: number;
-  posicaoRanking: number;
+  posicaoRanking: number | null;
   admin?: boolean;
 }
 

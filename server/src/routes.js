@@ -331,6 +331,7 @@ router.get('/dashboard', verifyJWT, dashboardRateLimit, async (req, res) => {
           WHERE DATE_TRUNC('week', data) = DATE_TRUNC('week', NOW())
           GROUP BY user_id
       ) c ON c.user_id = u.id
+      WHERE u.is_root IS NOT TRUE
       ORDER BY pontos DESC, treinos DESC;
     `;
 
@@ -498,6 +499,7 @@ router.get('/ranking', verifyJWT, dashboardRateLimit, async (req, res) => {
           WHERE DATE_TRUNC('week', data) = DATE_TRUNC('week', NOW())
           GROUP BY user_id
       ) c ON c.user_id = u.id
+      WHERE u.is_root IS NOT TRUE
       ORDER BY pontos DESC, treinos DESC;
     `;
 

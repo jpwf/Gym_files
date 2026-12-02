@@ -23,7 +23,7 @@ export type CardioSuggestionState =
 const listeners = new Set<(state: CardioSuggestionState) => void>();
 const inFlightRequests = new Map<
   string,
-  { forceRefresh: boolean; promise: Promise<CardioSuggestionResponse>; token: object }
+  { promise: Promise<CardioSuggestionResponse>; token: object; rechecksContext: boolean }
 >();
 
 function publish(state: CardioSuggestionState) {
@@ -39,19 +39,19 @@ export function subscribeToCardioSuggestions(listener: (state: CardioSuggestionS
 
 export async function requestCardioSuggestion(
   metaSemanal: number,
-  forceRefresh = false
+  recheckContext = false
 ): Promise<CardioSuggestionResponse> {
   const authToken = await getAuthToken();
   const requestKey = `${authToken ?? 'no-token'}:${metaSemanal}`;
   const inFlight = inFlightRequests.get(requestKey);
   if (inFlight) {
-    if (!forceRefresh || inFlight.forceRefresh) {
-      return inFlight.promise;
+    if (recheckContext && !inFlight.rechecksContext) {
+      return inFlight.promise
+        .catch(() => undefined)
+        .then(() => requestCardioSuggestion(metaSemanal, true));
     }
 
-    return inFlight.promise
-      .catch(() => undefined)
-      .then(() => requestCardioSuggestion(metaSemanal, true));
+    return inFlight.promise;
   }
 
   publish({ status: 'loading' });
@@ -59,7 +59,6 @@ export async function requestCardioSuggestion(
   const token = {};
   const promise = api.post<CardioSuggestionResponse>('/cardio/sugestao', {
     meta_semanal: metaSemanal,
-    atualizar: forceRefresh,
   })
     .then((response) => {
       publish({ status: 'ready', suggestion: response.data });
@@ -75,6 +74,6 @@ export async function requestCardioSuggestion(
       }
     });
 
-  inFlightRequests.set(requestKey, { forceRefresh, promise, token });
+  inFlightRequests.set(requestKey, { promise, token, rechecksContext: recheckContext });
   return promise;
 }
